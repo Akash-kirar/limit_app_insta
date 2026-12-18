@@ -13,6 +13,18 @@ npm run dev
 
 The frontend runs at `http://localhost:5173` and the API runs at `http://localhost:5000`.
 
+## Supabase image storage
+
+Uploaded post images are sent to the API as data URLs and written to the
+`post-images` Supabase Storage bucket. Signed-in uploads use the user's access
+token and are stored under a folder named with that user's id. If guest uploads
+should also be persisted in Storage, set `SUPABASE_SERVICE_ROLE_KEY` in
+`backend/.env`. Keep that key server-only and never add it to `frontend/.env`.
+
+Apply the SQL files in `backend/supabase/migrations/` to the Supabase project
+before publishing posts. The migrations create the bucket and its ownership
+policies.
+
 ## Deploy to Netlify
 
 The root `netlify.toml` configures Netlify to build the Vite app from `frontend/`

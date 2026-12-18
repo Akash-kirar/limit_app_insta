@@ -1,5 +1,5 @@
 import net from 'node:net';
-import { dbForToken, publicDb } from '../config/supabase.js';
+import { adminDb, dbForToken, publicDb } from '../config/supabase.js';
 import {
   addGuestPost,
   deleteGuestPost,
@@ -291,6 +291,9 @@ export async function createPost(req, res) {
     if (!req.user) {
       readDataUrl(image);
       const guestProfile = getGuestProfile();
+      const storedImage = adminDb
+        ? await storeUploadedImage(adminDb, 'guest', image)
+        : image.trim();
       const guestPost = {
         id: `guest-${crypto.randomUUID()}`,
         slug: `guest-${Date.now()}-${crypto.randomUUID().slice(0, 6)}`,
@@ -303,7 +306,7 @@ export async function createPost(req, res) {
         location: String(location || '').trim().slice(0, 120),
         createdAt: 'Just now',
         caption: caption.trim(),
-        image: image.trim(),
+        image: storedImage,
         mediaType: resolvedMediaType,
         filter: normalizedFilter,
         visibility: normalizedVisibility,
@@ -381,7 +384,7 @@ export const toggleSave = (req, res) => toggleRelation(req, res, 'saved_posts');
 
 export async function updatePost(req, res) {
   if (hasInvalidToken(req, res)) return;
-  const { caption, location, tags, filter, visibility } = req.body;
+  const { caption, location, tags, filter, visibility, image, mediaType } = req.body;
   if (caption !== undefined) {
     if (!caption?.trim()) return res.status(400).json({ message: 'Caption is required.' });
     if (caption.trim().length > 500) {
@@ -401,6 +404,19 @@ export async function updatePost(req, res) {
       if (Array.isArray(tags)) patch.tags = normalizeTags(tags);
       if (filter !== undefined) patch.filter = normalizeFilter(filter);
       if (visibility !== undefined) patch.visibility = normalizeVisibility(visibility);
+      if (image !== undefined) {
+        const cleanImage = String(image || '').trim();
+        const isDataUpload =
+          /^data:(image\/(jpeg|png|webp|gif)|video\/(mp4|webm|ogg|quicktime));base64,/i.test(
+            cleanImage,
+          );
+        if (!isDataUpload && !isSafeHttpsImageUrl(cleanImage)) {
+          return res.status(400).json({ message: 'Use an uploaded image/video or a valid HTTPS URL.' });
+        }
+        readDataUrl(cleanImage);
+        patch.image = adminDb ? await storeUploadedImage(adminDb, 'guest', cleanImage) : cleanImage;
+        patch.mediaType = isVideoMedia(cleanImage, mediaType) ? 'video' : 'image';
+      }
       return res.json(updateGuestPost(req.params.id, patch));
     }
     const db = dbForToken(req.accessToken);
@@ -408,6 +424,17 @@ export async function updatePost(req, res) {
     if (caption !== undefined) patch.caption = caption.trim();
     if (location !== undefined) patch.location = String(location || '').trim().slice(0, 120);
     if (Array.isArray(tags)) patch.tags = normalizeTags(tags);
+    if (image !== undefined) {
+      const cleanImage = String(image || '').trim();
+      const isDataUpload =
+        /^data:(image\/(jpeg|png|webp|gif)|video\/(mp4|webm|ogg|quicktime));base64,/i.test(
+          cleanImage,
+        );
+      if (!isDataUpload && !isSafeHttpsImageUrl(cleanImage)) {
+        return res.status(400).json({ message: 'Use an uploaded image/video or a valid HTTPS URL.' });
+      }
+      patch.image_url = await storeUploadedImage(db, req.user.id, cleanImage);
+    }
     const { data, error } = await db
       .from('posts')
       .update(patch)
@@ -683,6 +710,13 @@ export async function updateProfile(req, res) {
 
   try {
     if (!req.user) {
+      if (adminDb) {
+        for (const key of ['avatar', 'cover']) {
+          if (cleanPatch[key]) {
+            cleanPatch[key] = await storeUploadedImage(adminDb, 'guest-profile', cleanPatch[key]);
+          }
+        }
+      }
       return res.json(updateGuestProfile(cleanPatch));
     }
     const db = dbForToken(req.accessToken);
@@ -693,6 +727,9 @@ export async function updateProfile(req, res) {
     if (cleanPatch.bio !== undefined) dbPatch.bio = cleanPatch.bio;
     if (cleanPatch.avatar) {
       dbPatch.avatar_url = await storeUploadedImage(db, req.user.id, cleanPatch.avatar);
+    }
+    if (cleanPatch.cover) {
+      dbPatch.cover_url = await storeUploadedImage(db, req.user.id, cleanPatch.cover);
     }
     const { data, error } = await db
       .from('profiles')
@@ -706,7 +743,7 @@ export async function updateProfile(req, res) {
       name: data.name,
       handle: data.handle?.startsWith('@') ? data.handle : `@${data.handle}`,
       avatar: data.avatar_url || current.avatar_url || '',
-      cover: cleanPatch.cover || '',
+      cover: data.cover_url || current.cover_url || '',
       bio: data.bio || '',
       location: cleanPatch.location ?? '',
       website: cleanPatch.website ?? '',

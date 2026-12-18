@@ -12,6 +12,7 @@ vi.mock('../src/config/supabase.js', () => ({
       })),
     })),
   },
+  adminDb: null,
   dbForToken: vi.fn(),
 }));
 
