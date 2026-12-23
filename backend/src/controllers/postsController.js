@@ -117,8 +117,13 @@ function timeAgo(value) {
   return `${Math.floor(seconds / 86400)}d ago`;
 }
 
-async function ensureProfile(db, user) {
-  const { data: existing } = await db.from('profiles').select('*').eq('id', user.id).maybeSingle();
+async function ensureProfile(db, user, fields = '*') {
+  const { data: existing, error: readError } = await db
+    .from('profiles')
+    .select(fields)
+    .eq('id', user.id)
+    .maybeSingle();
+  if (readError) throw readError;
   if (existing) return existing;
   const name = (user.user_metadata?.name || user.email?.split('@')[0] || 'Limit User').trim();
   const handle = `${name.toLowerCase().replace(/[^a-z0-9_]/g, '').slice(0, 18) || 'user'}_${user.id.slice(0, 5)}`;
@@ -131,7 +136,7 @@ async function ensureProfile(db, user) {
       avatar_url: user.user_metadata?.avatar_url || null,
       bio: 'Exploring and sharing moments on Limit.',
     })
-    .select()
+    .select(fields)
     .single();
   if (error) throw error;
   return data;
@@ -149,7 +154,12 @@ function readDataUrl(media) {
     /^data:(image\/(jpeg|png|webp|gif)|video\/(mp4|webm|ogg|quicktime));base64,([A-Za-z0-9+/=\s]+)$/i.exec(
       media,
     );
-  if (!match) return null;
+  if (!match) {
+    if (/^data:/i.test(media)) {
+      throw Object.assign(new Error('Invalid media upload.'), { status: 400 });
+    }
+    return null;
+  }
   const mime = match[1].toLowerCase();
   const isVideo = mime.startsWith('video/');
   const subtype = isVideo ? match[3].toLowerCase() : match[2].toLowerCase();
@@ -188,22 +198,23 @@ async function storeUploadedImage(db, userId, image) {
   return data.publicUrl;
 }
 
-async function buildFeed(db, userId = null) {
-  const { data: rows, error } = await db
-    .from('posts')
-    .select(
-      `
+async function buildFeed(db, userId = null, sharedFeed = false) {
+  const publicFields = `
     id, slug, caption, image_url, location, tags, created_at,
-    author:profiles!posts_author_id_fkey(id,name,handle,avatar_url),
+    author:profiles!posts_author_id_fkey(id,name,handle,avatar_url)
+  `;
+  const privateClientFields = `
     comment_list:comments(id,body,created_at,author:profiles!comments_author_id_fkey(id,name,avatar_url)),
     post_likes(profile_id)
-  `,
-    )
+  `;
+  const { data: rows, error } = await db
+    .from('posts')
+    .select(sharedFeed ? publicFields : `${publicFields},${privateClientFields}`)
     .order('created_at', { ascending: false });
   if (error) throw error;
 
   let saved = new Set();
-  if (userId) {
+  if (userId && !sharedFeed) {
     const { data: savedRows } = await db
       .from('saved_posts')
       .select('post_id')
@@ -243,17 +254,19 @@ async function buildFeed(db, userId = null) {
 }
 
 export async function getFeed(req, res) {
+  const sharedFeed = req.app.get('shared feed');
+  if (sharedFeed && hasInvalidToken(req, res)) return;
   try {
     const db = req.accessToken ? dbForToken(req.accessToken) : publicDb;
-    const supabaseFeed = await buildFeed(db, req.user?.id);
-    if (req.user) {
+    const supabaseFeed = await buildFeed(db, req.user?.id, sharedFeed);
+    if (sharedFeed || req.user) {
       return res.json(supabaseFeed);
     }
     const guestFeed = getAllGuestPosts();
     const seen = new Set(guestFeed.map((post) => post.id));
     return res.json([...guestFeed, ...supabaseFeed.filter((post) => !seen.has(post.id))]);
   } catch (error) {
-    if (!req.user) return res.json(getAllGuestPosts());
+    if (!sharedFeed && !req.user) return res.json(getAllGuestPosts());
     return fail(res, error);
   }
 }
@@ -268,8 +281,8 @@ export async function createPost(req, res) {
     tags = [],
     filter = 'none',
     visibility = 'Public',
-  } = req.body;
-  if (!caption?.trim() || !image?.trim()) {
+  } = req.body || {};
+  if (typeof caption !== 'string' || !caption.trim() || typeof image !== 'string' || !image.trim()) {
     return res.status(400).json({ message: 'Caption and media are required.' });
   }
   if (caption.trim().length > 500) {
@@ -320,7 +333,11 @@ export async function createPost(req, res) {
       return res.status(201).json(addGuestPost(guestPost));
     }
     const db = dbForToken(req.accessToken);
-    const profile = await ensureProfile(db, req.user);
+    const profile = await ensureProfile(
+      db,
+      req.user,
+      req.app.get('shared feed') ? 'id,name,handle,avatar_url' : '*',
+    );
     const slug = `${profile.handle}-${Date.now()}-${crypto.randomUUID().slice(0, 6)}`;
     const imageUrl = await storeUploadedImage(db, req.user.id, image);
     const { data, error } = await db
@@ -330,16 +347,26 @@ export async function createPost(req, res) {
         author_id: req.user.id,
         caption: caption.trim(),
         image_url: imageUrl,
-        location: location.trim(),
+        location: String(location || '').trim().slice(0, 120),
         tags: normalizedTags,
       })
       .select('id')
       .single();
     if (error) return fail(res, error, 400);
-    const feed = await buildFeed(db, req.user.id);
-    const created = feed.find((post) => post.id === data.id);
     return res.status(201).json({
-      ...created,
+      id: data.id,
+      slug,
+      author: { id: profile.id, name: profile.name, handle: profile.handle, avatar: profile.avatar_url },
+      caption: caption.trim(),
+      image: imageUrl,
+      location: String(location || '').trim().slice(0, 120),
+      createdAt: 'Just now',
+      tags: normalizedTags,
+      likes: 0,
+      comments: 0,
+      isLiked: false,
+      isSaved: false,
+      commentList: [],
       mediaType: resolvedMediaType,
       filter: normalizedFilter,
       visibility: normalizedVisibility,
@@ -444,7 +471,7 @@ export async function updatePost(req, res) {
       .maybeSingle();
     if (error) return fail(res, error, 400);
     if (!data) return res.status(404).json({ message: 'Post not found.' });
-    const feed = await buildFeed(db, req.user.id);
+    const feed = await buildFeed(db, req.user.id, req.app.get('shared feed'));
     const updated = feed.find((post) => post.id === data.id);
     return res.json({
       ...updated,
@@ -452,7 +479,7 @@ export async function updatePost(req, res) {
       ...(visibility !== undefined ? { visibility: normalizeVisibility(visibility) } : {}),
     });
   } catch (error) {
-    return fail(res, error);
+    return fail(res, error, error.status || 500);
   }
 }
 
@@ -650,7 +677,11 @@ export async function getProfile(req, res) {
       return res.json(getGuestProfile());
     }
     const db = dbForToken(req.accessToken);
-    const profile = await ensureProfile(db, req.user);
+    const profile = await ensureProfile(
+      db,
+      req.user,
+      req.app.get('shared feed') ? 'id,name,handle,avatar_url,bio,location' : '*',
+    );
     return res.json({
       id: profile.id,
       name: profile.name,

@@ -1,4 +1,5 @@
-export const API_URL = import.meta.env.VITE_API_URL || "http://localhost:5000";
+export const SHARED_FEED = import.meta.env.VITE_SHARED_FEED === "true";
+export const API_URL = SHARED_FEED ? "" : import.meta.env.VITE_API_URL || "http://localhost:5000";
 export const MAX_IMAGE_BYTES = 1024 * 1024;
 export const MAX_VIDEO_BYTES = 2 * 1024 * 1024;
 export const GUEST_POSTS_KEY = "pixora_guest_posts";

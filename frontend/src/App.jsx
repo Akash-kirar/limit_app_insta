@@ -60,6 +60,7 @@ import {
   PROFILE_KEY,
   REPORTED_KEY,
   SETTINGS_KEY,
+  SHARED_FEED,
   STORY_KEY,
   THEME_KEY,
   authHeaders,
@@ -139,7 +140,7 @@ const getInitialTheme = () => {
 };
 
 function App() {
-  const [posts, setPosts] = useState(() => mergePosts(readGuestPosts(), fallbackPosts));
+  const [posts, setPosts] = useState(() => SHARED_FEED ? [] : mergePosts(readGuestPosts(), fallbackPosts));
   const [feedLoading, setFeedLoading] = useState(true);
   const [feedError, setFeedError] = useState("");
   const [active, setActive] = useState("Home");
@@ -364,8 +365,9 @@ function App() {
         ]);
       if (!feedRes.ok) throw new Error("Could not load feed from server");
       const data = await feedRes.json();
-      if (Array.isArray(data) && (data.length || session)) {
-        const nextPosts = session ? data : mergePosts(data, readGuestPosts());
+      if (!Array.isArray(data)) throw new Error("Invalid feed response");
+      if (SHARED_FEED || data.length || session) {
+        const nextPosts = SHARED_FEED || session ? data : mergePosts(data, readGuestPosts());
         setPosts(nextPosts);
         const deepPostId = new URLSearchParams(window.location.search).get("post");
         if (deepPostId) {
@@ -422,7 +424,7 @@ function App() {
         }
       }
     } catch {
-      if (session) setFeedError("Could not refresh your feed right now.");
+      if (SHARED_FEED || session) setFeedError("Could not refresh your feed right now.");
     } finally {
       setFeedLoading(false);
     }
@@ -447,7 +449,8 @@ function App() {
     } catch {
       // Ignore storage errors.
     }
-    setPosts(fallbackPosts);
+    if (SHARED_FEED) loadFeed();
+    else setPosts(fallbackPosts);
     setToast("Guest posts cleared");
   };
 
@@ -549,10 +552,10 @@ function App() {
   };
 
   const openComposer = (focusTarget = "caption") => {
-    if (!canInteract) {
+    if (SHARED_FEED ? !session : !canInteract) {
       setPendingComposer(true);
       setAuthOpen(true);
-      setToast("Sign in or skip to share a post");
+      setToast(SHARED_FEED ? "Sign in to publish to the public feed" : "Sign in or skip to share a post");
       return;
     }
     setEditingPost(null);
@@ -563,11 +566,12 @@ function App() {
   const skipAuth = () => {
     setGuestMode(true);
     setAuthOpen(false);
-    if (pendingComposer) {
+    if (pendingComposer && !SHARED_FEED) {
       setPendingComposer(false);
       setComposer(true);
     } else {
-      setToast("Continuing as guest — you can now share moments");
+      setPendingComposer(false);
+      setToast(SHARED_FEED ? "Browsing as guest" : "Continuing as guest — you can now share moments");
     }
   };
 

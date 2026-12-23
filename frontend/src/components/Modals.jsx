@@ -28,6 +28,7 @@ import {
   CHATS_KEY,
   DRAFTS_KEY,
   PHOTO_FILTERS,
+  SHARED_FEED,
   authHeaders,
   collectCreators,
   copyTextToClipboard,
@@ -112,7 +113,7 @@ export function CreatePost({
     seed?.location ?? "Bengaluru, India",
   );
   const [visibility, setVisibility] = useState(
-    seed?.visibility || defaultVisibility,
+    SHARED_FEED ? "Public" : seed?.visibility || defaultVisibility,
   );
   const [tags, setTags] = useState(
     seed?.tags ? (Array.isArray(seed.tags) ? seed.tags.join(", ") : seed.tags) : "Travel, Nature",
@@ -225,7 +226,7 @@ export function CreatePost({
     setImage(draft.image || "");
     setMediaType(draft.mediaType || (isVideoMedia(draft.image) ? "video" : "image"));
     setLocation(draft.location || "");
-    setVisibility(draft.visibility || defaultVisibility);
+    setVisibility(SHARED_FEED ? "Public" : draft.visibility || defaultVisibility);
     setTags(draft.tags || "");
     setFilter(draft.filter || "none");
   };
@@ -244,9 +245,9 @@ export function CreatePost({
 
   const publish = async (e) => {
     e.preventDefault();
-    if (!canInteract) {
+    if (SHARED_FEED ? !session : !canInteract) {
       onRequireAuth();
-      return setError("Sign in or skip before sharing a post.");
+      return setError(SHARED_FEED ? "Sign in to publish to the public feed." : "Sign in or skip before sharing a post.");
     }
     const mediaValue = safeMediaUrl(image);
     if (!caption.trim() || !image.trim()) {
@@ -273,11 +274,11 @@ export function CreatePost({
           headers: authHeaders(session, true),
           body: JSON.stringify(patch),
         }).catch(() => null);
-        if (res && !res.ok) {
-          const errData = await res.json().catch(() => null);
+        if ((res && !res.ok) || (SHARED_FEED && !res)) {
+          const errData = await res?.json().catch(() => null);
           throw new Error(errData?.message || "Could not save changes to server.");
         }
-        onSaveEdit(editingPost.id, patch);
+        onSaveEdit(editingPost.id, SHARED_FEED ? await res.json() : patch);
         return;
       }
 
@@ -299,7 +300,7 @@ export function CreatePost({
         onPublish(await result.json());
         return;
       }
-      if (!session && !result) {
+      if (!SHARED_FEED && !session && !result) {
         clearPublishedDraft();
         onPublish({
           id: `guest-${Date.now()}`,
@@ -511,11 +512,12 @@ export function CreatePost({
             <span>Visibility</span>
             <select
               value={visibility}
+              disabled={SHARED_FEED}
               onChange={(e) => setVisibility(e.target.value)}
             >
               <option>Public</option>
-              <option>Followers only</option>
-              <option>Only me</option>
+              {!SHARED_FEED && <option>Followers only</option>}
+              {!SHARED_FEED && <option>Only me</option>}
             </select>
           </label>
         </div>
