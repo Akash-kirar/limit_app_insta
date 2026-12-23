@@ -108,17 +108,17 @@ export function CreatePost({
   const seed = editingPost || initialDraft;
   const [caption, setCaption] = useState(seed?.caption || "");
   const [image, setImage] = useState(
-    seed?.image ||
-      "https://images.unsplash.com/photo-1464822759023-fed622ff2c3b?auto=format&fit=crop&w=1400&q=90",
+    seed?.image ?? (SHARED_FEED ? "" :
+      "https://images.unsplash.com/photo-1464822759023-fed622ff2c3b?auto=format&fit=crop&w=1400&q=90"),
   );
   const [location, setLocation] = useState(
-    seed?.location ?? "Bengaluru, India",
+    seed?.location ?? (SHARED_FEED ? "" : "Bengaluru, India"),
   );
   const [visibility, setVisibility] = useState(
     SHARED_FEED ? "Public" : seed?.visibility || defaultVisibility,
   );
   const [tags, setTags] = useState(
-    seed?.tags ? (Array.isArray(seed.tags) ? seed.tags.join(", ") : seed.tags) : "Travel, Nature",
+    seed?.tags ? (Array.isArray(seed.tags) ? seed.tags.join(", ") : seed.tags) : SHARED_FEED ? "" : "Travel, Nature",
   );
   const [filter, setFilter] = useState(seed?.filter || "none");
   const [mediaType, setMediaType] = useState(
@@ -129,13 +129,19 @@ export function CreatePost({
   const [error, setError] = useState("");
   const [selectedFileName, setSelectedFileName] = useState("");
   const [uploading, setUploading] = useState(false);
+  const [preparingMedia, setPreparingMedia] = useState(false);
   const [aiSuggesting, setAiSuggesting] = useState(false);
   const [previewBroken, setPreviewBroken] = useState(false);
   const fileInput = useRef(null);
   const captionInputRef = useRef(null);
   const locationInputRef = useRef(null);
+  const mediaRequest = useRef(0);
+  const publishRequest = useRef(false);
 
-  useEscapeKey(onClose);
+  const closeComposer = () => {
+    if (!publishRequest.current) onClose();
+  };
+  useEscapeKey(closeComposer);
 
   useEffect(() => {
     setPreviewBroken(false);
@@ -187,15 +193,21 @@ export function CreatePost({
   const previewFile = async (event) => {
     const file = event.target.files?.[0];
     if (!file) return;
+    const request = ++mediaRequest.current;
+    setPreparingMedia(true);
+    setError("");
     try {
       const result = await processMediaFile(file);
-      setError("");
+      if (request !== mediaRequest.current) return;
       setSelectedFileName(file.name);
       setImage(result.url);
       setMediaType(result.mediaType);
     } catch (uploadError) {
+      if (request !== mediaRequest.current) return;
       setError(uploadError.message || "Could not read selected file.");
       event.target.value = "";
+    } finally {
+      if (request === mediaRequest.current) setPreparingMedia(false);
     }
   };
 
@@ -222,6 +234,8 @@ export function CreatePost({
   };
 
   const loadDraft = (draft) => {
+    mediaRequest.current += 1;
+    setPreparingMedia(false);
     setSelectedFileName("");
     setActiveDraftId(draft.id);
     setCaption(draft.caption || "");
@@ -247,6 +261,7 @@ export function CreatePost({
 
   const publish = async (e) => {
     e.preventDefault();
+    if (publishRequest.current || preparingMedia) return;
     if (SHARED_FEED ? !session : !canInteract) {
       onRequireAuth();
       return setError(SHARED_FEED ? "Sign in to publish to the public feed." : "Sign in or skip before sharing a post.");
@@ -259,6 +274,8 @@ export function CreatePost({
       return setError("Use an uploaded photo/video or a valid HTTPS URL.");
     }
     const resolvedMediaType = isVideoMedia(mediaValue, mediaType) ? "video" : "image";
+    publishRequest.current = true;
+    setError("");
     setUploading(true);
     try {
       if (editingPost) {
@@ -298,8 +315,12 @@ export function CreatePost({
         }),
       }).catch(() => null);
       if (result?.ok) {
+        const createdPost = await result.json();
+        if (!createdPost?.id || !createdPost?.author || !createdPost?.image) {
+          throw new Error("Could not confirm the post. Refresh the feed before trying again.");
+        }
         clearPublishedDraft();
-        onPublish(await result.json());
+        onPublish(createdPost);
         return;
       }
       if (!SHARED_FEED && !session && !result) {
@@ -336,12 +357,13 @@ export function CreatePost({
           "We could not publish this post. Check your connection and try again.",
       );
     } finally {
+      publishRequest.current = false;
       setUploading(false);
     }
   };
 
   return (
-    <div className="modal-backdrop" onMouseDown={onClose}>
+    <div className="modal-backdrop" onMouseDown={closeComposer}>
       <form
         className="create-modal"
         onSubmit={publish}
@@ -357,7 +379,7 @@ export function CreatePost({
             </span>
             <h2>{editingPost ? "Update your post" : "Share with your world"}</h2>
           </div>
-          <button type="button" className="close" onClick={onClose} aria-label="Close composer">
+          <button type="button" className="close" onClick={closeComposer} disabled={uploading} aria-label="Close composer">
             <X />
           </button>
         </div>
@@ -427,11 +449,14 @@ export function CreatePost({
               type="file"
               accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,video/webm,video/quicktime,video/ogg"
               onChange={previewFile}
+              disabled={uploading}
             />
           </label>
         </div>
         <p className="upload-hint">
-          Images auto-optimized under <b>1 MB</b> · Videos (MP4, WEBM, MOV, OGG) max <b>2 MB</b>.
+          {preparingMedia ? <span role="status">Preparing your file…</span> : (
+            <>Images auto-optimized under <b>1 MB</b> · Videos max <b>2 MB</b>.</>
+          )}
         </p>
 
         {image && !isVideo && (
@@ -454,6 +479,8 @@ export function CreatePost({
           <input
             value={selectedFileName ? "" : image.startsWith("data:") ? "" : image}
             onChange={(e) => {
+              mediaRequest.current += 1;
+              setPreparingMedia(false);
               setSelectedFileName("");
               setMediaType(isVideoMedia(e.target.value) ? "video" : "image");
               setImage(e.target.value);
@@ -531,18 +558,19 @@ export function CreatePost({
             placeholder="Travel, Nature"
           />
         </label>
-        {error && <p className="form-error">{error}</p>}
+        {error && <p className="form-error" role="alert">{error}</p>}
         <div className="composer-submit-row">
           {!editingPost && (
             <button
               type="button"
               className="profile-btn secondary"
               onClick={saveDraft}
+              disabled={uploading || preparingMedia}
             >
               Save draft
             </button>
           )}
-          <button className="share-button" disabled={uploading}>
+          <button className="share-button" disabled={uploading || preparingMedia}>
             <Send size={18} />{" "}
             {uploading
               ? "Saving…"
@@ -1399,7 +1427,7 @@ export function MessageDrawer({
   );
 }
 
-export function AuthModal({ onClose, onSkip, setToast }) {
+export function AuthModal({ onClose, onSuccess = onClose, onSkip, setToast }) {
   const [mode, setMode] = useState("signin");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -1447,7 +1475,7 @@ export function AuthModal({ onClose, onSkip, setToast }) {
       return onClose();
     }
     setToast(mode === "signin" ? "Welcome back to Limit" : "Your Limit account is ready");
-    onClose();
+    onSuccess();
   };
 
   const resetPassword = async () => {

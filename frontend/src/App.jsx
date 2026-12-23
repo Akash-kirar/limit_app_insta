@@ -51,6 +51,7 @@ import {
   API_URL,
   BLOCKED_KEY,
   CHATS_KEY,
+  DEVICE_BOOKMARKS_KEY,
   FOLLOWING_KEY,
   GUEST_POSTS_KEY,
   INTERESTS_KEY,
@@ -86,6 +87,7 @@ import {
   writeJsonStorage,
 } from "./data/appData.js";
 import { INTEREST_TOPICS, rankForYouPosts } from "./utils/feedRanking.js";
+import "./feed-polish.css";
 
 const navItems = [
   [Home, "Home"],
@@ -140,7 +142,8 @@ const getInitialTheme = () => {
 };
 
 function App() {
-  const [posts, setPosts] = useState(() => SHARED_FEED ? [] : mergePosts(readGuestPosts(), fallbackPosts));
+  const [feedRecords, setPosts] = useState(() => SHARED_FEED ? [] : mergePosts(readGuestPosts(), fallbackPosts));
+  const [publishedPostId, setPublishedPostId] = useState(null);
   const [feedLoading, setFeedLoading] = useState(true);
   const [feedError, setFeedError] = useState("");
   const [active, setActive] = useState("Home");
@@ -156,6 +159,19 @@ function App() {
   const [notifications, setNotifications] = useState(false);
   const [session, setSession] = useState(null);
   const userId = session?.user?.id || null;
+  const [loadedUserId, setLoadedUserId] = useState(null);
+  const canPersistPreferences = loadedUserId === userId;
+  const bookmarksKey = scopedStorageKey(DEVICE_BOOKMARKS_KEY, userId);
+  const [bookmarkState, setBookmarkState] = useState(null);
+  const bookmarks = useMemo(() => {
+    const saved = bookmarkState?.key === bookmarksKey
+      ? bookmarkState.ids
+      : readJsonStorage(bookmarksKey, []);
+    return new Set(Array.isArray(saved) ? saved : []);
+  }, [bookmarkState, bookmarksKey]);
+  const posts = useMemo(() => SHARED_FEED
+    ? feedRecords.map((post) => ({ ...post, isSaved: bookmarks.has(post.id) }))
+    : feedRecords, [bookmarks, feedRecords]);
   const [notificationsList, setNotificationsList] = useState(() =>
     readJsonStorage(scopedStorageKey(NOTIFICATIONS_KEY, null), defaultNotifications),
   );
@@ -200,6 +216,8 @@ function App() {
   const [exploreTag, setExploreTag] = useState("All");
   const searchInputRef = useRef(null);
   const notifWrapRef = useRef(null);
+  const feedRequest = useRef(0);
+  const postChanges = useRef(0);
 
   const canInteract = Boolean(session || guestMode);
   const unreadNotifications = notificationsList.some((item) => item.unread);
@@ -285,46 +303,48 @@ function App() {
     setUnreadMessages(
       countUnreadChats(readJsonStorage(scopedStorageKey(CHATS_KEY, userId), [])),
     );
+    setLoadedUserId(userId);
   }, [userId]);
 
   useEffect(
-    () => writeJsonStorage(scopedStorageKey(NOTIFICATIONS_KEY, userId), notificationsList),
-    [notificationsList, userId],
+    () => { if (canPersistPreferences) writeJsonStorage(scopedStorageKey(NOTIFICATIONS_KEY, userId), notificationsList); },
+    [notificationsList, userId, canPersistPreferences],
   );
   useEffect(
-    () => writeJsonStorage(scopedStorageKey(FOLLOWING_KEY, userId), following),
-    [following, userId],
+    () => { if (canPersistPreferences) writeJsonStorage(scopedStorageKey(FOLLOWING_KEY, userId), following); },
+    [following, userId, canPersistPreferences],
   );
   useEffect(
-    () => writeJsonStorage(scopedStorageKey(BLOCKED_KEY, userId), blockedHandles),
-    [blockedHandles, userId],
+    () => { if (canPersistPreferences) writeJsonStorage(scopedStorageKey(BLOCKED_KEY, userId), blockedHandles); },
+    [blockedHandles, userId, canPersistPreferences],
   );
   useEffect(
-    () => writeJsonStorage(scopedStorageKey(REPORTED_KEY, userId), reportedIds),
-    [reportedIds, userId],
+    () => { if (canPersistPreferences) writeJsonStorage(scopedStorageKey(REPORTED_KEY, userId), reportedIds); },
+    [reportedIds, userId, canPersistPreferences],
   );
   useEffect(
-    () => writeJsonStorage(scopedStorageKey(INTERESTS_KEY, userId), interests),
-    [interests, userId],
+    () => { if (canPersistPreferences) writeJsonStorage(scopedStorageKey(INTERESTS_KEY, userId), interests); },
+    [interests, userId, canPersistPreferences],
   );
   useEffect(
-    () => writeJsonStorage(scopedStorageKey(ONBOARDING_KEY, userId), onboardingDismissed),
-    [onboardingDismissed, userId],
+    () => { if (canPersistPreferences) writeJsonStorage(scopedStorageKey(ONBOARDING_KEY, userId), onboardingDismissed); },
+    [onboardingDismissed, userId, canPersistPreferences],
   );
   useEffect(
-    () => writeJsonStorage(scopedStorageKey(SETTINGS_KEY, userId), settings),
-    [settings, userId],
+    () => { if (canPersistPreferences) writeJsonStorage(scopedStorageKey(SETTINGS_KEY, userId), settings); },
+    [settings, userId, canPersistPreferences],
   );
   useEffect(
-    () => writeJsonStorage(scopedStorageKey(PROFILE_KEY, userId), profile),
-    [profile, userId],
+    () => { if (canPersistPreferences) writeJsonStorage(scopedStorageKey(PROFILE_KEY, userId), profile); },
+    [profile, userId, canPersistPreferences],
   );
   useEffect(
-    () => writeJsonStorage(scopedStorageKey(NOTES_KEY, userId), notes),
-    [notes, userId],
+    () => { if (canPersistPreferences) writeJsonStorage(scopedStorageKey(NOTES_KEY, userId), notes); },
+    [notes, userId, canPersistPreferences],
   );
 
   useEffect(() => {
+    if (!canPersistPreferences) return;
     try {
       const key = scopedStorageKey(STORY_KEY, userId);
       if (customStory) localStorage.setItem(key, JSON.stringify(customStory));
@@ -332,7 +352,7 @@ function App() {
     } catch {
       // Ignore storage errors.
     }
-  }, [customStory, userId]);
+  }, [customStory, userId, canPersistPreferences]);
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
@@ -350,23 +370,25 @@ function App() {
   }, []);
 
   const loadFeed = useCallback(async () => {
+    const request = ++feedRequest.current;
+    const revision = postChanges.current;
+    const isCurrent = () => request === feedRequest.current;
     setFeedLoading(true);
     setFeedError("");
     try {
+      const get = (path) => fetch(`${API_URL}/api/${path}`, { headers: authHeaders(session) });
+      const optional = (path) => get(path).catch(() => null);
       const [feedRes, profileRes, followingRes, safetyRes, notesRes, notifRes, chatsRes] =
         await Promise.all([
-          fetch(`${API_URL}/api/feed`, { headers: authHeaders(session) }),
-          fetch(`${API_URL}/api/profile`, { headers: authHeaders(session) }).catch(() => null),
-          fetch(`${API_URL}/api/following`, { headers: authHeaders(session) }).catch(() => null),
-          fetch(`${API_URL}/api/safety`, { headers: authHeaders(session) }).catch(() => null),
-          fetch(`${API_URL}/api/notes`, { headers: authHeaders(session) }).catch(() => null),
-          fetch(`${API_URL}/api/notifications`, { headers: authHeaders(session) }).catch(() => null),
-          fetch(`${API_URL}/api/chats`, { headers: authHeaders(session) }).catch(() => null),
+          get("feed"),
+          (!SHARED_FEED || session) ? optional("profile") : null,
+          ...(!SHARED_FEED ? ["following", "safety", "notes", "notifications", "chats"].map(optional) : []),
         ]);
       if (!feedRes.ok) throw new Error("Could not load feed from server");
       const data = await feedRes.json();
+      if (!isCurrent()) return;
       if (!Array.isArray(data)) throw new Error("Invalid feed response");
-      if (SHARED_FEED || data.length || session) {
+      if (revision === postChanges.current && (SHARED_FEED || data.length || session)) {
         const nextPosts = SHARED_FEED || session ? data : mergePosts(data, readGuestPosts());
         setPosts(nextPosts);
         const deepPostId = new URLSearchParams(window.location.search).get("post");
@@ -377,7 +399,7 @@ function App() {
       }
       if (profileRes?.ok) {
         const remoteProfile = await profileRes.json().catch(() => null);
-        if (remoteProfile?.name) {
+        if (isCurrent() && remoteProfile?.name) {
           setProfile((prev) => ({
             ...prev,
             ...remoteProfile,
@@ -424,15 +446,22 @@ function App() {
         }
       }
     } catch {
-      if (SHARED_FEED || session) setFeedError("Could not refresh your feed right now.");
+      if (isCurrent() && (SHARED_FEED || session)) setFeedError("Could not refresh your feed right now.");
     } finally {
-      setFeedLoading(false);
+      if (isCurrent()) setFeedLoading(false);
     }
   }, [session]);
 
   useEffect(() => {
     loadFeed();
+    return () => { feedRequest.current += 1; };
   }, [loadFeed]);
+
+  useEffect(() => {
+    if (publishedPostId && active === "Home") {
+      document.getElementById(`post-${publishedPostId}`)?.scrollIntoView?.({ block: "start", behavior: "instant" });
+    }
+  }, [active, publishedPostId]);
 
   useEffect(() => {
     if (!toast) return;
@@ -552,6 +581,7 @@ function App() {
   };
 
   const openComposer = (focusTarget = "caption") => {
+    setComposerFocus(typeof focusTarget === "string" ? focusTarget : "caption");
     if (SHARED_FEED ? !session : !canInteract) {
       setPendingComposer(true);
       setAuthOpen(true);
@@ -559,7 +589,6 @@ function App() {
       return;
     }
     setEditingPost(null);
-    setComposerFocus(typeof focusTarget === "string" ? focusTarget : "caption");
     setComposer(true);
   };
 
@@ -578,6 +607,14 @@ function App() {
   const closeAuth = () => {
     setPendingComposer(false);
     setAuthOpen(false);
+  };
+
+  const finishAuth = () => {
+    if (pendingComposer) {
+      setEditingPost(null);
+      setComposer(true);
+    }
+    closeAuth();
   };
 
   const visiblePosts = useMemo(
@@ -626,6 +663,7 @@ function App() {
 
   const feedPosts = useMemo(() => {
     if (active === "Saved") return visiblePosts.filter((post) => post.isSaved);
+    if (feedTab === "Latest") return visiblePosts;
     if (feedTab === "Following") {
       return visiblePosts.filter(
         (post) => ownsPost(post.author) || following.includes(post.author?.handle),
@@ -667,19 +705,33 @@ function App() {
       isLiked: liked,
       likes: Math.max(0, post.likes + (liked ? 1 : -1)),
     });
-    if (liked) {
-      pushNotification("like", `You liked ${post.author.name}'s post`, post.id);
-    }
     const response = await fetch(`${API_URL}/api/posts/${post.id}/like`, {
       method: "PATCH",
       headers: authHeaders(session),
     }).catch(() => null);
-    if (session && !response?.ok) {
+    if ((SHARED_FEED || session) && !response?.ok) {
       updatePost(post.id, { isLiked: post.isLiked, likes: post.likes });
+      setToast("Could not update this like. Please try again.");
+      return;
     }
+    if (liked) pushNotification("like", `You liked ${post.author.name}'s post`, post.id);
   };
 
   const toggleSave = async (post) => {
+    if (SHARED_FEED) {
+      const next = new Set(bookmarks);
+      if (next.has(post.id)) next.delete(post.id);
+      else next.add(post.id);
+      const ids = [...next];
+      try {
+        localStorage.setItem(bookmarksKey, JSON.stringify(ids));
+        setBookmarkState({ key: bookmarksKey, ids });
+        setToast(next.has(post.id) ? "Saved on this device" : "Removed from saved posts");
+      } catch {
+        setToast("Could not update saved posts on this device.");
+      }
+      return;
+    }
     if (!requireSession()) return;
     const nextSaved = !post.isSaved;
     updatePost(post.id, { isSaved: nextSaved });
@@ -809,14 +861,22 @@ function App() {
   };
 
   const addPost = (post) => {
+    postChanges.current += 1;
     if (!session) saveGuestPost(post);
-    setPosts((items) => [post, ...items]);
+    setPosts((items) => [post, ...items.filter((item) => item.id !== post.id)]);
+    setPublishedPostId(post.id);
+    setQuery("");
+    setMobileSearchOpen(false);
+    setActive("Home");
+    setFeedTab("Latest");
+    setGridView(false);
     setComposer(false);
     pushNotification("post", "Shared a new moment to your feed", post.id);
-    setToast("Your moment has been shared ✨");
+    setToast("Post published");
   };
 
   const saveEditedPost = (id, patch) => {
+    postChanges.current += 1;
     updatePost(id, patch);
     setEditingPost(null);
     setComposer(false);
@@ -826,14 +886,21 @@ function App() {
   const deletePost = async (id) => {
     if (!requireSession()) return;
     const previousPosts = posts;
+    postChanges.current += 1;
     setPosts((all) => all.filter((post) => post.id !== id));
     const res = await fetch(`${API_URL}/api/posts/${id}`, {
       method: "DELETE",
       headers: authHeaders(session),
     }).catch(() => null);
-    if (res && !res.ok) {
-      setPosts(previousPosts);
-      const errData = await res.json().catch(() => null);
+    if ((res && !res.ok) || (session && !res)) {
+      const previousPost = previousPosts.find((post) => post.id === id);
+      if (previousPost) {
+        const previousIndex = previousPosts.indexOf(previousPost);
+        setPosts((items) => items.some((post) => post.id === id) ? items : [
+          ...items.slice(0, previousIndex), previousPost, ...items.slice(previousIndex),
+        ]);
+      }
+      const errData = await res?.json().catch(() => null);
       setToast(errData?.message || "Could not delete post.");
       return;
     }
@@ -1181,7 +1248,9 @@ function App() {
               />
             </Suspense>
           ) : active === "Profile" ? (
-            <ProfileSection
+            SHARED_FEED && !session ? (
+              <GuestProfileCard onSignIn={() => setAuthOpen(true)} />
+            ) : <ProfileSection
               profile={profile}
               posts={posts}
               session={session}
@@ -1245,6 +1314,7 @@ function App() {
                   <div>
                     <span className="eyebrow">COLLECTION</span>
                     <h2>Saved Moments</h2>
+                    {SHARED_FEED && <p className="saved-device-label">Saved on this device</p>}
                   </div>
                   <button
                     type="button"
@@ -1256,7 +1326,7 @@ function App() {
                 </div>
               ) : (
                 <>
-                  <QuickComposer onOpen={openComposer} profile={profile} />
+                  <QuickComposer onOpen={openComposer} profile={SHARED_FEED && !session ? null : profile} />
                   {!onboardingDismissed && interests.length < 3 && !query.trim() && (
                     <section className="onboarding-interests" aria-label="Personalize interests">
                       <div className="onboarding-head">
@@ -1328,17 +1398,22 @@ function App() {
                       )}
                     </section>
                   )}
-                  <div className="feed-tabs">
-                    {["For You", "Following", "Trending"].map((tabName) => (
+                  <div className="feed-tabs feed-filter-bar" role="group" aria-label="Feed filters">
+                    {["For You", "Latest", "Following", "Trending"].map((tabName) => (
                       <button
                         key={tabName}
                         type="button"
                         className={feedTab === tabName ? "selected" : ""}
                         onClick={() => setFeedTab(tabName)}
+                        aria-pressed={feedTab === tabName}
                       >
                         {tabName}
                       </button>
                     ))}
+                    <button type="button" className="feed-refresh" onClick={loadFeed} disabled={feedLoading}
+                      aria-label="Refresh feed" title="Refresh feed">
+                      <RefreshCw size={17} />
+                    </button>
                     <button
                       type="button"
                       className={gridView ? "grid-button active" : "grid-button"}
@@ -1428,20 +1503,33 @@ function App() {
                   <h2>No saved moments yet</h2>
                   <p>Tap Save on any post in the feed to build your collection.</p>
                 </div>
+              ) : query.trim() ? (
+                <EmptySearch query={query} />
               ) : feedTab === "Following" ? (
                 <div className="empty-search">
                   <Users size={35} />
                   <h2>No posts from followed creators</h2>
                   <p>Follow creators in People You May Know or switch to For You.</p>
+                  <button type="button" className="profile-btn secondary empty-feed-action" onClick={() => setFeedTab("Latest")}>
+                    See latest posts
+                  </button>
                 </div>
               ) : (
-                <EmptySearch query={query} />
+                <div className="empty-search">
+                  <Image size={35} />
+                  <h2>No posts yet</h2>
+                  <button type="button" className="profile-btn primary empty-feed-action" onClick={() => openComposer("caption")}>
+                    Create a post
+                  </button>
+                </div>
               )}
             </>
           )}
         </main>
         <aside className="rightbar">
-          <ProfileCard
+          {SHARED_FEED && !session ? (
+            <GuestProfileCard onSignIn={() => setAuthOpen(true)} />
+          ) : <ProfileCard
             profile={profile}
             posts={posts}
             session={session}
@@ -1451,7 +1539,7 @@ function App() {
             onOpenProfile={() => setActive("Profile")}
             onOpenFollowing={() => setFollowingOpen(true)}
             onViewImage={setLightboxPost}
-          />
+          />}
           {!settings.hideSuggestions && (
             <SuggestionList
               creators={creators}
@@ -1591,7 +1679,7 @@ function App() {
         />
       )}
       {authOpen && (
-        <AuthModal onClose={closeAuth} onSkip={skipAuth} setToast={setToast} />
+        <AuthModal onClose={closeAuth} onSuccess={finishAuth} onSkip={skipAuth} setToast={setToast} />
       )}
       {activeStory && (
         <StoryModal
@@ -1773,13 +1861,28 @@ function ExploreSection({ posts, selectedTag, onSelectTag, onViewImage }) {
   );
 }
 
+function GuestProfileCard({ onSignIn }) {
+  return (
+    <section className="side-card guest-profile-card" aria-label="Your profile">
+      <User size={24} aria-hidden="true" />
+      <h2>Your profile</h2>
+      <p>Sign in to publish posts and see your photos here.</p>
+      <button type="button" className="profile-btn primary" onClick={onSignIn}>
+        <LogIn size={16} /> Sign in to Limit
+      </button>
+    </section>
+  );
+}
+
 function QuickComposer({ onOpen, profile }) {
-  const firstName = (profile?.name || "Akash").split(" ")[0];
+  const firstName = profile?.name?.split(" ")[0];
   return (
     <section className="quick-composer">
-      <img src={profile?.avatar || currentUser.avatar} alt="You" />
+      {profile ? <img src={profile.avatar || currentUser.avatar} alt="" /> : (
+        <span className="composer-guest-avatar"><User size={20} aria-hidden="true" /></span>
+      )}
       <button type="button" className="composer-placeholder" onClick={() => onOpen("caption")}>
-        What’s on your mind, {firstName}?
+        {firstName ? `What’s on your mind, ${firstName}?` : "Share a photo or video"}
       </button>
       <div className="compose-types">
         <button type="button" onClick={() => onOpen("file")}>
@@ -1890,7 +1993,7 @@ function PostCard({
     item.name === profile?.name;
 
   return (
-    <article className="post-card">
+    <article className="post-card" id={`post-${post.id}`}>
       <div className="post-head">
         <button
           type="button"
@@ -2063,21 +2166,24 @@ function PostCard({
         )}
       </div>
       <div className="post-actions">
-        <button type="button" className={post.isLiked ? "liked" : ""} onClick={onLike}>
+        <button type="button" className={post.isLiked ? "liked" : ""} onClick={onLike}
+          aria-label={post.isLiked ? "Unlike post" : "Like post"} aria-pressed={Boolean(post.isLiked)}>
           <Heart fill={post.isLiked ? "currentColor" : "none"} />
           <b>{fmt(post.likes)}</b>
         </button>
-        <button type="button" onClick={() => commentInputRef.current?.focus()}>
+        <button type="button" aria-label={`Comment on post (${post.comments || 0} comments)`}
+          onClick={() => commentInputRef.current?.focus()}>
           <MessageCircle />
           <b>{fmt(post.comments)}</b>
         </button>
-        <button type="button" onClick={sharePostLink}>
+        <button type="button" aria-label="Copy link to post" onClick={sharePostLink}>
           <Share2 />
           <span>Share</span>
         </button>
-        <button type="button" className={post.isSaved ? "saved" : ""} onClick={onSave}>
+        <button type="button" className={post.isSaved ? "saved" : ""} onClick={onSave}
+          aria-label={post.isSaved ? "Remove from saved posts" : "Save post"} aria-pressed={Boolean(post.isSaved)}>
           <Bookmark fill={post.isSaved ? "currentColor" : "none"} />
-          <span>Save</span>
+          <span>{post.isSaved ? "Saved" : "Save"}</span>
         </button>
       </div>
       <div className="comment-list">
@@ -2502,7 +2608,7 @@ function ProfileSection({
           </div>
 
           <div className="profile-hero-stats">
-            <div>
+            <div aria-live="polite" aria-label={`${myPosts.length} ${myPosts.length === 1 ? "post" : "posts"}`}>
               <b>{myPosts.length}</b>
               <span>Posts</span>
             </div>
@@ -2608,6 +2714,11 @@ function ProfileSection({
                 ? "Posts you like will show up here."
                 : "Create your first post to see it on your profile."}
           </p>
+          {tab === "Posts" && (
+            <button type="button" className="profile-btn primary empty-feed-action" onClick={onCreatePost}>
+              Create a post
+            </button>
+          )}
         </div>
       )}
     </section>

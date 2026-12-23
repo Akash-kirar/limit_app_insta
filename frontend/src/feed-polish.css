@@ -1,0 +1,83 @@
+.guest-profile-card {
+  display: grid;
+  gap: 9px;
+  justify-items: start;
+}
+
+.guest-profile-card > svg {
+  color: var(--purple);
+}
+
+.guest-profile-card h2 {
+  margin: 0;
+  font: 700 21px "Outfit", sans-serif;
+}
+
+.guest-profile-card p,
+.saved-device-label {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.guest-profile-card .profile-btn {
+  margin-top: 5px;
+}
+
+.composer-guest-avatar {
+  grid-row: 1 / 3;
+  display: grid;
+  place-items: center;
+  align-self: start;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: var(--soft);
+  color: var(--purple);
+}
+
+.feed-tabs.feed-filter-bar {
+  gap: clamp(8px, 2vw, 22px);
+}
+
+.feed-filter-bar .feed-refresh {
+  margin-left: auto;
+  display: inline-grid;
+  place-items: center;
+  min-width: 28px;
+}
+
+.feed-filter-bar .feed-refresh:disabled {
+  opacity: .45;
+}
+
+.feed-filter-bar .grid-button {
+  margin-left: 0;
+}
+
+.empty-feed-action {
+  margin-top: 14px;
+}
+
+.post-card[id] {
+  scroll-margin-top: 90px;
+}
+
+@media (max-width: 650px) {
+  .feed > .guest-profile-card {
+    margin: 12px;
+  }
+
+  .feed-tabs.feed-filter-bar {
+    gap: 10px;
+    padding-inline: 12px;
+  }
+
+  .feed-filter-bar button {
+    padding-inline: 1px;
+  }
+
+  .feed-filter-bar .grid-button {
+    min-width: 26px;
+    line-height: 1;
+  }
+}

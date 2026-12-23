@@ -3,6 +3,7 @@ export const API_URL = SHARED_FEED ? "" : import.meta.env.VITE_API_URL || "http:
 export const MAX_IMAGE_BYTES = 1024 * 1024;
 export const MAX_VIDEO_BYTES = 2 * 1024 * 1024;
 export const GUEST_POSTS_KEY = "pixora_guest_posts";
+export const DEVICE_BOOKMARKS_KEY = "limit_device_bookmarks";
 export const NOTES_KEY = "pixora_notes";
 export const PROFILE_KEY = "pixora_profile";
 export const SETTINGS_KEY = "pixora_settings";
@@ -423,6 +424,7 @@ export function safeCssImageUrl(value, fallback = "") {
 
 export function isOwnAuthor(author, profile, session) {
   if (!author) return false;
+  if (SHARED_FEED) return Boolean(session?.user?.id && author.id === session.user.id);
   if (session?.user?.id) {
     if (author.id && author.id === session.user.id) return true;
     if (author.handle && profile?.handle && author.handle === profile.handle) return true;
