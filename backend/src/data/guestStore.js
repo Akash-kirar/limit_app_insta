@@ -1,10 +1,11 @@
 import fs from 'node:fs';
-import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { posts as defaultPosts, user as defaultUser } from '../data/store.js';
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const STATE_PATH = path.join(__dirname, 'guest-state.json');
+// Bundled Netlify functions don't use the local guest state file.
+const STATE_PATH = import.meta.url
+  ? fileURLToPath(new URL('./guest-state.json', import.meta.url))
+  : null;
 
 const DEFAULT_PROFILE = {
   ...defaultUser,
@@ -63,7 +64,7 @@ function createInitialState() {
 }
 
 function loadState() {
-  if (process.env.NODE_ENV === 'test') {
+  if (!STATE_PATH || process.env.NODE_ENV === 'test') {
     return createInitialState();
   }
   try {
@@ -92,7 +93,7 @@ function loadState() {
 const state = loadState();
 
 export function persistGuestState() {
-  if (process.env.NODE_ENV === 'test') return;
+  if (!STATE_PATH || process.env.NODE_ENV === 'test') return;
   try {
     const tmpPath = `${STATE_PATH}.tmp`;
     fs.writeFileSync(tmpPath, JSON.stringify(state, null, 2), 'utf8');
