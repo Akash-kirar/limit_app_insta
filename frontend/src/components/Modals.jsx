@@ -1512,16 +1512,6 @@ export function AuthModal({ onClose, onSkip, setToast }) {
             ? "Sign in to post, comment, like and save moments."
             : "Join Limit and start sharing your moments."}
         </p>
-        <button
-          type="button"
-          className="google-auth-button"
-          onClick={continueWithGoogle}
-          disabled={busy || googleBusy}
-        >
-          <img src={googleIcon} width="20" height="20" alt="" />
-          {googleBusy ? "Opening Google…" : "Continue with Google"}
-        </button>
-        <div className="google-auth-divider">or continue with email</div>
         {mode === "signup" && (
           <label className="field">
             <span>Name</span>
@@ -1588,6 +1578,16 @@ export function AuthModal({ onClose, onSkip, setToast }) {
           }}
         >
           {mode === "signin" ? "New here? Create an account" : "Already have an account? Sign in"}
+        </button>
+        <div className="google-auth-divider">or</div>
+        <button
+          type="button"
+          className="google-auth-button"
+          onClick={continueWithGoogle}
+          disabled={busy || googleBusy}
+        >
+          <img src={googleIcon} width="20" height="20" alt="" />
+          {googleBusy ? "Opening Google…" : "Continue with Google"}
         </button>
       </form>
     </div>
