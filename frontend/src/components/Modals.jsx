@@ -22,7 +22,9 @@ import {
   Video,
   X,
 } from "lucide-react";
-import { supabase } from "../lib/supabase";
+import { signInWithGoogle, supabase } from "../lib/supabase";
+import googleIcon from "./google-g.png";
+import "./google-auth.css";
 import {
   API_URL,
   CHATS_KEY,
@@ -1405,12 +1407,32 @@ export function AuthModal({ onClose, onSkip, setToast }) {
   const [busy, setBusy] = useState(false);
   const [resending, setResending] = useState(false);
   const [resetting, setResetting] = useState(false);
+  const [googleBusy, setGoogleBusy] = useState(false);
   const [error, setError] = useState("");
+  const googleRequest = useRef(null);
 
   useEscapeKey(onClose);
+  useEffect(() => () => googleRequest.current?.abort(), []);
+
+  const continueWithGoogle = async () => {
+    if (busy || googleRequest.current) return;
+    const request = new AbortController();
+    googleRequest.current = request;
+    setGoogleBusy(true);
+    setError("");
+    try {
+      await signInWithGoogle(request.signal);
+    } catch (authError) {
+      if (request.signal.aborted) return;
+      setError(authError.message || "Could not start Google sign-in. Please try again.");
+      setGoogleBusy(false);
+      googleRequest.current = null;
+    }
+  };
 
   const submit = async (event) => {
     event.preventDefault();
+    if (googleRequest.current) return;
     setBusy(true);
     setError("");
     const action =
@@ -1490,6 +1512,16 @@ export function AuthModal({ onClose, onSkip, setToast }) {
             ? "Sign in to post, comment, like and save moments."
             : "Join Limit and start sharing your moments."}
         </p>
+        <button
+          type="button"
+          className="google-auth-button"
+          onClick={continueWithGoogle}
+          disabled={busy || googleBusy}
+        >
+          <img src={googleIcon} width="20" height="20" alt="" />
+          {googleBusy ? "Opening Google…" : "Continue with Google"}
+        </button>
+        <div className="google-auth-divider">or continue with email</div>
         {mode === "signup" && (
           <label className="field">
             <span>Name</span>
@@ -1523,7 +1555,7 @@ export function AuthModal({ onClose, onSkip, setToast }) {
             placeholder="At least 6 characters"
           />
         </label>
-        {error && <p className="form-error">{error}</p>}
+        {error && <p className="form-error" role="alert">{error}</p>}
         {needsEmailConfirmation && (
           <button
             type="button"
@@ -1544,7 +1576,7 @@ export function AuthModal({ onClose, onSkip, setToast }) {
             {resetting ? "Sending reset email…" : "Forgot password?"}
           </button>
         )}
-        <button className="share-button" disabled={busy}>
+        <button className="share-button" disabled={busy || googleBusy}>
           {busy ? "Please wait…" : mode === "signin" ? "Sign in" : "Create account"}
         </button>
         <button

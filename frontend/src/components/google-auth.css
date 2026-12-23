@@ -1,0 +1,51 @@
+.auth-modal {
+  max-height: calc(100dvh - 44px);
+  overflow-y: auto;
+}
+
+.google-auth-button {
+  width: 100%;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid #747775;
+  border-radius: 12px;
+  background: #fff;
+  color: #1f1f1f;
+  font-family: "Google Sans", system-ui, sans-serif;
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.google-auth-button:not(:disabled):hover {
+  background: #f8faff;
+}
+
+.google-auth-button:focus-visible {
+  outline: 2px solid var(--purple);
+  outline-offset: 3px;
+}
+
+.google-auth-button:disabled {
+  opacity: .65;
+  cursor: wait;
+}
+
+.google-auth-divider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 15px 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.google-auth-divider::before,
+.google-auth-divider::after {
+  content: "";
+  flex: 1;
+  border-top: 1px solid var(--line);
+}

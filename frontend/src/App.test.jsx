@@ -1,10 +1,13 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from './App.jsx';
+import { AuthModal } from './components/Modals.jsx';
 import { isVideoMedia, processMediaFile, safeImageUrl, safeWebsiteUrl } from './data/appData.js';
+import { signInWithGoogle } from './lib/supabase';
 import { rankForYouPosts } from './utils/feedRanking.js';
 
 vi.mock('./lib/supabase', () => ({
+  signInWithGoogle: vi.fn(),
   supabase: {
     auth: {
       getSession: vi.fn(async () => ({ data: { session: null } })),
@@ -13,6 +16,21 @@ vi.mock('./lib/supabase', () => ({
     },
   },
 }));
+
+it('starts Google sign-in with blank email fields and keeps email available when Google is disabled', async () => {
+  const handleClose = vi.fn();
+  vi.mocked(signInWithGoogle).mockRejectedValueOnce(new Error('Google sign-in is unavailable.'));
+  const { unmount } = render(<AuthModal onClose={handleClose} onSkip={vi.fn()} setToast={vi.fn()} />);
+  const googleButton = screen.getByRole('button', { name: /continue with google/i });
+  fireEvent.click(googleButton);
+
+  expect(await screen.findByRole('alert')).toHaveTextContent('Google sign-in is unavailable.');
+  expect(signInWithGoogle).toHaveBeenCalledTimes(1);
+  expect(googleButton).toBeEnabled();
+  expect(screen.getByRole('button', { name: /^sign in$/i })).toBeEnabled();
+  expect(handleClose).not.toHaveBeenCalled();
+  unmount();
+});
 
 async function renderApp() {
   let utils;
