@@ -1,10 +1,10 @@
 [build]
-  base = "frontend"
-  command = "npm ci --prefix ../backend --omit=dev && VITE_SHARED_FEED=true npm run build"
-  publish = "dist"
+  base = "."
+  command = "npm ci --prefix frontend && npm ci --prefix backend --omit=dev && VITE_SHARED_FEED=true npm --prefix frontend run build"
+  publish = "frontend/dist"
 
 [functions]
-  directory = "../backend/netlify/functions"
+  directory = "backend/netlify/functions"
   node_bundler = "esbuild"
   external_node_modules = ["express"]
 
